@@ -2,31 +2,82 @@ name: Status Report
 
 on:
   schedule:
+    # Wednesdays: open this week's issue (if it doesn't exist yet) and notify
+    - cron: '0 6 * * 3'
+    # Fridays: remind about this week's issue (only created if missing)
     - cron: '0 6 * * 5'
   workflow_dispatch:
 
+concurrency:
+  group: status-report
+  cancel-in-progress: false
+
 jobs:
   report:
-    name: Create issue
+    name: Create issue or send reminder
     runs-on: ubuntu-latest
     permissions:
       contents: read
       issues: write 
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Find this week's issue
+        id: find-issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # All runs in the same (Mon-Sun) week share the Wednesday date,
+          # so the Friday reminder (or a manual run) maps to the same title.
+          now=$(date -u +%s)
+          weekday=$(date -u +%u)  # 1=Mon ... 7=Sun
+          report_date=$(date -u -d "@$(( now - (weekday - 3) * 86400 ))" +%Y-%m-%d)
+          title="Status Report (${report_date})"
+          url=$(
+            gh issue list \
+              --repo "${GITHUB_REPOSITORY}" \
+              --state all \
+              --label status-report \
+              --limit 100 \
+              --json title,url \
+              --jq "map(select(.title == \"${title}\")) | first | .url // empty"
+          )
+          echo "Title: ${title}"
+          echo "Existing issue: ${url:-<none>}"
+          {
+            echo "date=${report_date}"
+            echo "title=${title}"
+            echo "url=${url}"
+          } >> "${GITHUB_OUTPUT}"
       - uses: JasonEtco/create-an-issue@1b14a70e4d8dc185e5cc76d3bec9eab20257b2c5 # v2.9.2
         id: create-issue
+        if: steps.find-issue.outputs.url == ''
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPORT_TITLE: ${{ steps.find-issue.outputs.title }}
         with:
           filename: .github/status-report-template.md
-      - run: 'echo Created ${{ steps.create-issue.outputs.url }}'
+      - name: Prepare notification
+        id: notify
+        env:
+          CREATED_URL: ${{ steps.create-issue.outputs.url }}
+          EXISTING_URL: ${{ steps.find-issue.outputs.url }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${CREATED_URL}" ]]; then
+            echo "Created ${CREATED_URL}"
+            message="Time to fill the weekly update :pencil: <${CREATED_URL}>"
+          else
+            echo "Issue already exists: ${EXISTING_URL}; sending reminder only"
+            message="Reminder: please fill the weekly update if you haven't yet :pencil: <${EXISTING_URL}>"
+          fi
+          echo "message=${message}" >> "${GITHUB_OUTPUT}"
       - uses: rtCamp/action-slack-notify@33ca3be66c6f378fe1610fd1d5258632dbed5e58 # v2.4.0
         env:
           SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
           SLACK_CHANNEL: proj-conda-ecosystem-sta-internal
           SLACK_COLOR: "#7868E6"
-          SLACK_MESSAGE: "Time to fill the weekly update :pencil: <${{ steps.create-issue.outputs.url }}>"
+          SLACK_MESSAGE: ${{ steps.notify.outputs.message }}
           SLACK_USERNAME: "GH-bot"
           SLACK_ICON_EMOJI: ":github-1:"
           MSG_MINIMAL: true

@@ -1,9 +1,9 @@
 ---
-title: Status Report ({{ date | date('YYYY-MM-DD') }})
+title: "{{ env.REPORT_TITLE }}"
 assignees: jaimergp
 labels: status-report
 ---
-# Status Report ({{ date | date('YYYY-MM-DD') }})
+# {{ env.REPORT_TITLE }}
 
 Please write a comment with details about the progress made and any potential blockers you might have found. 
 
